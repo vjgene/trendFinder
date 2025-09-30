@@ -117,7 +117,7 @@ Return only pure JSON in the specified format (no extra text, no markdown, no \`
         try {
           const scrapeResult = await app.extract([source], {
             prompt: promptForFirecrawl,
-            schema: StoriesSchema,
+            //schema: StoriesSchema,
           });
           if (!scrapeResult.success) {
             throw new Error(`Failed to scrape: ${scrapeResult.error}`);
