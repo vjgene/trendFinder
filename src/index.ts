@@ -11,8 +11,8 @@ async function main() {
 main();
 
 
-// If you want to run the cron job manually, uncomment the following line:
-//cron.schedule(`0 17 * * *`, async () => {
-//  console.log(`Starting process to generate draft...`);
-//  await handleCron();
-//});
+// Cron job runs daily at 5:00 PM UTC
+cron.schedule(`0 17 * * *`, async () => {
+  console.log(`Starting process to generate draft...`);
+  await handleCron();
+});
