@@ -9,6 +9,59 @@ dotenv.config();
 // Initialize Firecrawl
 const app = new FirecrawlApp({ apiKey: process.env.FIRECRAWL_API_KEY });
 
+// Rate limiting configuration - Firecrawl Free Plan Compliance
+const RATE_LIMIT_DELAY = parseInt(process.env.RATE_LIMIT_DELAY_MS || "1000"); // Default 1 second between general requests
+const FIRECRAWL_RATE_LIMIT_DELAY = parseInt(process.env.FIRECRAWL_RATE_LIMIT_DELAY_MS || "6000"); // Default 6 seconds for Firecrawl (10/min limit)
+const MAX_RETRIES = parseInt(process.env.MAX_RATE_LIMIT_RETRIES || "3"); // Maximum retry attempts for rate limits
+
+/**
+ * Utility function to introduce delays between API requests
+ */
+const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Exponential backoff delay for rate limit retries
+ */
+const getExponentialBackoffDelay = (retryCount: number): number => {
+  return Math.min(2000 * Math.pow(2, retryCount), 30000); // Max 30 seconds
+};
+
+/**
+ * Retry function with exponential backoff for rate-limited requests
+ */
+const retryWithBackoff = async <T>(
+  operation: () => Promise<T>,
+  maxRetries: number = MAX_RETRIES,
+  baseDelay: number = 2000
+): Promise<T> => {
+  let lastError: any;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await operation();
+    } catch (error: any) {
+      lastError = error;
+
+      // Check if it's a rate limit error (429)
+      if (error.statusCode === 429 || error.message?.includes('429')) {
+        if (attempt < maxRetries) {
+          const delayMs = getExponentialBackoffDelay(attempt);
+          console.log(`Rate limit hit. Retrying in ${delayMs}ms (attempt ${attempt + 1}/${maxRetries + 1})...`);
+          await delay(delayMs);
+          continue;
+        } else {
+          console.error(`Max retries (${maxRetries}) exceeded for rate-limited request`);
+        }
+      }
+
+      // For non-rate-limit errors or if we've exhausted retries, throw immediately
+      throw error;
+    }
+  }
+
+  throw lastError;
+};
+
 // 1. Define the schema for our expected JSON
 const StorySchema = z.object({
   headline: z.string().describe("Story or post headline"),
@@ -42,7 +95,8 @@ export async function scrapeSources(
     Date.now() - 24 * 60 * 60 * 1000,
   ).toISOString();
 
-  for (const sourceObj of sources) {
+  for (let i = 0; i < sources.length; i++) {
+    const sourceObj = sources[i];
     const source = sourceObj.identifier;
 
     // --- 1) Handle Twitter/X sources ---
@@ -89,6 +143,12 @@ export async function scrapeSources(
         } catch (error: any) {
           console.error(`Error fetching tweets for ${username}:`, error);
         }
+
+        // Rate limiting delay after Twitter API requests
+        if (i < sources.length - 1) {
+          console.log(`Rate limiting: waiting ${RATE_LIMIT_DELAY}ms before next request...`);
+          await delay(RATE_LIMIT_DELAY);
+        }
       }
     }
     // --- 2) Handle all other sources with Firecrawl ---
@@ -96,7 +156,7 @@ export async function scrapeSources(
       if (useScrape) {
         const currentDate = new Date().toLocaleDateString();
         const promptForFirecrawl = `
-Return only today's AI or LLM related story or post headlines and links in JSON format from the page content. 
+Return only today's AI or LLM related story or post headlines and links in JSON format from the page content.
 They must be posted today, ${currentDate}. The format should be:
 {
   "stories": [
@@ -110,18 +170,23 @@ They must be posted today, ${currentDate}. The format should be:
 }
 If there are no AI or LLM stories from today, return {"stories": []}.
 
-The source link is ${source}. 
-If a story link is not absolute, prepend ${source} to make it absolute. 
+The source link is ${source}.
+If a story link is not absolute, prepend ${source} to make it absolute.
 Return only pure JSON in the specified format (no extra text, no markdown, no \`\`\`).
         `;
         try {
-          const scrapeResult = await app.extract([source], {
-            prompt: promptForFirecrawl,
-            //schema: StoriesSchema,
+          // Use retry with exponential backoff for Firecrawl requests
+          const scrapeResult = await retryWithBackoff(async () => {
+            const result = await app.extract([source], {
+              prompt: promptForFirecrawl,
+              //schema: StoriesSchema,
+            });
+            if (!result.success) {
+              throw new Error(`Failed to scrape: ${result.error}`);
+            }
+            return result;
           });
-          if (!scrapeResult.success) {
-            throw new Error(`Failed to scrape: ${scrapeResult.error}`);
-          }
+
           // Cast the result to our expected type
           const todayStories = scrapeResult.data as { stories: Story[] };
           if (!todayStories || !todayStories.stories) {
@@ -136,13 +201,19 @@ Return only pure JSON in the specified format (no extra text, no markdown, no \`
           );
           combinedText.stories.push(...todayStories.stories);
         } catch (error: any) {
-          if (error.statusCode === 429) {
+          if (error.statusCode === 429 || error.message?.includes('429')) {
             console.error(
-              `Rate limit exceeded for ${source}. Skipping this source.`,
+              `Rate limit exceeded for ${source} after retries. Skipping this source.`,
             );
           } else {
             console.error(`Error scraping source ${source}:`, error);
           }
+        }
+
+        // Rate limiting delay after Firecrawl requests (longer delay for Firecrawl)
+        if (i < sources.length - 1) {
+          console.log(`Rate limiting: waiting ${FIRECRAWL_RATE_LIMIT_DELAY}ms before next request...`);
+          await delay(FIRECRAWL_RATE_LIMIT_DELAY);
         }
       }
     }

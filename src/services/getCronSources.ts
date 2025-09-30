@@ -28,7 +28,16 @@ export async function getCronSources(): Promise<{ identifier: string }[]> {
             { identifier: "https://github.com/trending" },
             { identifier: "https://explodingtopics.com/blog/market-analysis-tools" },
             { identifier: "https://www.hyperline.co/resources/blog/monetization-strategy-best-models-tools" },
-            { identifier: "https://bluebik.com/insight/data-monetization-trends/" }
+            { identifier: "https://bluebik.com/insight/data-monetization-trends/" },
+            // Market Analysis Tools
+            { identifier: "https://www.semrush.com/blog/" },
+            { identifier: "https://www.cbinsights.com/research/" },
+            { identifier: "https://www.owler.com/blog/" },
+            { identifier: "https://www.junglescout.com/blog/" },
+            { identifier: "https://www.crayon.co/blog/" },
+            { identifier: "https://www.brandwatch.com/blog/" },
+            { identifier: "https://www.remesh.ai/resources/" },
+            { identifier: "https://www.respondent.io/blog/" }
           ]
         : []),
       ...(hasXApiKey ? [{ identifier: "https://x.com/skirano" }] : []),
